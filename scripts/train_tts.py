@@ -370,32 +370,6 @@ def main(_):
 
     # set seed (device_specific is very important to get different prompts on different devices)
     set_seed(config.seed, device_specific=True)
-
-    # load scheduler, tokenizer and models.
-    pipeline = FluxPipeline.from_pretrained(
-        config.pretrained.model,
-        low_cpu_mem_usage=False
-    )
-    # freeze parameters of models to save more memory
-    pipeline.vae.requires_grad_(False)
-    pipeline.text_encoder.requires_grad_(False)
-    pipeline.text_encoder_2.requires_grad_(False)
-    pipeline.transformer.requires_grad_(not config.use_lora)
-
-    text_encoders = [pipeline.text_encoder, pipeline.text_encoder_2]
-    tokenizers = [pipeline.tokenizer, pipeline.tokenizer_2]
-
-    # disable safety checker
-    pipeline.safety_checker = None
-    # make the progress bar nicer
-    pipeline.set_progress_bar_config(
-        position=1,
-        disable=not accelerator.is_local_main_process,
-        leave=False,
-        desc="Timestep",
-        dynamic_ncols=True,
-    )
-
     # For mixed precision training we cast all non-trainable weigths (vae, non-lora text_encoder and non-lora transformer) to half-precision
     # as these weights are only used for inference, keeping weights in full precision is not required.
     inference_dtype = torch.float32
@@ -403,138 +377,165 @@ def main(_):
         inference_dtype = torch.float16
     elif accelerator.mixed_precision == "bf16":
         inference_dtype = torch.bfloat16
+    # load scheduler, tokenizer and models.
+    # TODO: load the tts model
+    pipeline = FluxPipeline.from_pretrained(
+        config.pretrained.model,
+        low_cpu_mem_usage=False
+    )
+    # freeze parameters of models to save more memory
+    # pipeline.vae.requires_grad_(False)
+    # pipeline.text_encoder.requires_grad_(False)
+    # pipeline.text_encoder_2.requires_grad_(False)
+    # pipeline.transformer.requires_grad_(not config.use_lora)
 
+    # text_encoders = [pipeline.text_encoder, pipeline.text_encoder_2]
+    # tokenizers = [pipeline.tokenizer, pipeline.tokenizer_2]
+
+    # disable safety checker
+    # pipeline.safety_checker = None
+    # make the progress bar nicer
+    # pipeline.set_progress_bar_config(
+    #     position=1,
+    #     disable=not accelerator.is_local_main_process,
+    #     leave=False,
+    #     desc="Timestep",
+    #     dynamic_ncols=True,
+    # )
     # Move vae and text_encoder to device and cast to inference_dtype
-    pipeline.vae.to(accelerator.device, dtype=torch.float32)
-    pipeline.text_encoder.to(accelerator.device, dtype=inference_dtype)
-    pipeline.text_encoder_2.to(accelerator.device, dtype=inference_dtype)
+    # pipeline.vae.to(accelerator.device, dtype=torch.float32)
+    # pipeline.text_encoder.to(accelerator.device, dtype=inference_dtype)
+    # pipeline.text_encoder_2.to(accelerator.device, dtype=inference_dtype)
     
-    pipeline.transformer.to(accelerator.device)
-
-    if config.use_lora:
-        # Set correct lora layers
-        target_modules = [
-            "attn.to_k",
-            "attn.to_q",
-            "attn.to_v",
-            "attn.to_out.0",
-            "attn.add_k_proj",
-            "attn.add_q_proj",
-            "attn.add_v_proj",
-            "attn.to_add_out",
-            "ff.net.0.proj",
-            "ff.net.2",
-            "ff_context.net.0.proj",
-            "ff_context.net.2",
-        ]
-        transformer_lora_config = LoraConfig(
-            r=64,
-            lora_alpha=128,
-            init_lora_weights="gaussian",
-            target_modules=target_modules,
-        )
-        if config.train.lora_path:
-            pipeline.transformer = PeftModel.from_pretrained(pipeline.transformer, config.train.lora_path)
-            # After loading with PeftModel.from_pretrained, all parameters have requires_grad set to False. You need to call set_adapter to enable gradients for the adapter parameters.
-            pipeline.transformer.set_adapter("default")
-        else:
-            pipeline.transformer = get_peft_model(pipeline.transformer, transformer_lora_config)
+    # pipeline.transformer.to(accelerator.device)
+    # END TODO: load the tts model
+    # if config.use_lora:
+    #     # Set correct lora layers
+    #     target_modules = [
+    #         "attn.to_k",
+    #         "attn.to_q",
+    #         "attn.to_v",
+    #         "attn.to_out.0",
+    #         "attn.add_k_proj",
+    #         "attn.add_q_proj",
+    #         "attn.add_v_proj",
+    #         "attn.to_add_out",
+    #         "ff.net.0.proj",
+    #         "ff.net.2",
+    #         "ff_context.net.0.proj",
+    #         "ff_context.net.2",
+    #     ]
+    #     transformer_lora_config = LoraConfig(
+    #         r=64,
+    #         lora_alpha=128,
+    #         init_lora_weights="gaussian",
+    #         target_modules=target_modules,
+    #     )
+    #     if config.train.lora_path:
+    #         pipeline.transformer = PeftModel.from_pretrained(pipeline.transformer, config.train.lora_path)
+    #         # After loading with PeftModel.from_pretrained, all parameters have requires_grad set to False. You need to call set_adapter to enable gradients for the adapter parameters.
+    #         pipeline.transformer.set_adapter("default")
+    #     else:
+    #         pipeline.transformer = get_peft_model(pipeline.transformer, transformer_lora_config)
     
-    transformer = pipeline.transformer
-    transformer_trainable_parameters = list(filter(lambda p: p.requires_grad, transformer.parameters()))
-    # This ema setting affects the previous 20 × 8 = 160 steps on average.
-    ema = EMAModuleWrapper(transformer_trainable_parameters, decay=0.9, update_step_interval=8, device=accelerator.device)
-    
+    # TODO: add ema 
+    # transformer = pipeline.transformer
+    # transformer_trainable_parameters = list(filter(lambda p: p.requires_grad, transformer.parameters()))
+    # # This ema setting affects the previous 20 × 8 = 160 steps on average.
+    # ema = EMAModuleWrapper(transformer_trainable_parameters, decay=0.9, update_step_interval=8, device=accelerator.device)
+    # END TODO: add ema
     # Enable TF32 for faster training on Ampere GPUs,
     # cf https://pytorch.org/docs/stable/notes/cuda.html#tensorfloat-32-tf32-on-ampere-devices
     if config.allow_tf32:
         torch.backends.cuda.matmul.allow_tf32 = True
 
     # Initialize the optimizer
-    if config.train.use_8bit_adam:
-        try:
-            import bitsandbytes as bnb
-        except ImportError:
-            raise ImportError(
-                "Please install bitsandbytes to use 8-bit Adam. You can do so by running `pip install bitsandbytes`"
-            )
+    # TODO: add optimizer
+    # if config.train.use_8bit_adam:
+    #     try:
+    #         import bitsandbytes as bnb
+    #     except ImportError:
+    #         raise ImportError(
+    #             "Please install bitsandbytes to use 8-bit Adam. You can do so by running `pip install bitsandbytes`"
+    #         )
 
-        optimizer_cls = bnb.optim.AdamW8bit
-    else:
-        optimizer_cls = torch.optim.AdamW
+    #     optimizer_cls = bnb.optim.AdamW8bit
+    # else:
+    #     optimizer_cls = torch.optim.AdamW
 
-    optimizer = optimizer_cls(
-        transformer_trainable_parameters,
-        lr=config.train.learning_rate,
-        betas=(config.train.adam_beta1, config.train.adam_beta2),
-        weight_decay=config.train.adam_weight_decay,
-        eps=config.train.adam_epsilon,
-    )
+    # optimizer = optimizer_cls(
+    #     transformer_trainable_parameters,
+    #     lr=config.train.learning_rate,
+    #     betas=(config.train.adam_beta1, config.train.adam_beta2),
+    #     weight_decay=config.train.adam_weight_decay,
+    #     eps=config.train.adam_epsilon,
+    # )
+    # END TODO: add optimizer
+    # TODO: add dataset and dataloader
+    # if config.prompt_fn == "general_ocr":
+    #     train_dataset = TextPromptDataset(config.dataset, 'train')
+    #     test_dataset = TextPromptDataset(config.dataset, 'test')
 
-    if config.prompt_fn == "general_ocr":
-        train_dataset = TextPromptDataset(config.dataset, 'train')
-        test_dataset = TextPromptDataset(config.dataset, 'test')
+    #     # Create an infinite-loop DataLoader
+    #     train_sampler = DistributedKRepeatSampler( 
+    #         dataset=train_dataset,
+    #         batch_size=config.sample.train_batch_size,
+    #         k=config.sample.num_image_per_prompt,
+    #         num_replicas=accelerator.num_processes,
+    #         rank=accelerator.process_index,
+    #         seed=42
+    #     )
 
-        # Create an infinite-loop DataLoader
-        train_sampler = DistributedKRepeatSampler( 
-            dataset=train_dataset,
-            batch_size=config.sample.train_batch_size,
-            k=config.sample.num_image_per_prompt,
-            num_replicas=accelerator.num_processes,
-            rank=accelerator.process_index,
-            seed=42
-        )
+    #     # Create a DataLoader; note that shuffling is not needed here because it’s controlled by the Sampler.
+    #     train_dataloader = DataLoader(
+    #         train_dataset,
+    #         batch_sampler=train_sampler,
+    #         num_workers=1,
+    #         collate_fn=TextPromptDataset.collate_fn,
+    #         # persistent_workers=True
+    #     )
 
-        # Create a DataLoader; note that shuffling is not needed here because it’s controlled by the Sampler.
-        train_dataloader = DataLoader(
-            train_dataset,
-            batch_sampler=train_sampler,
-            num_workers=1,
-            collate_fn=TextPromptDataset.collate_fn,
-            # persistent_workers=True
-        )
+    #     # Create a regular DataLoader
+    #     test_dataloader = DataLoader(
+    #         test_dataset,
+    #         batch_size=config.sample.test_batch_size,
+    #         collate_fn=TextPromptDataset.collate_fn,
+    #         shuffle=False,
+    #         num_workers=8,
+    #     )
+    # END TODO: add dataset and dataloader
+    # elif config.prompt_fn == "geneval":
+    #     train_dataset = GenevalPromptDataset(config.dataset, 'train')
+    #     test_dataset = GenevalPromptDataset(config.dataset, 'test')
 
-        # Create a regular DataLoader
-        test_dataloader = DataLoader(
-            test_dataset,
-            batch_size=config.sample.test_batch_size,
-            collate_fn=TextPromptDataset.collate_fn,
-            shuffle=False,
-            num_workers=8,
-        )
-    
-    elif config.prompt_fn == "geneval":
-        train_dataset = GenevalPromptDataset(config.dataset, 'train')
-        test_dataset = GenevalPromptDataset(config.dataset, 'test')
+    #     train_sampler = DistributedKRepeatSampler( 
+    #         dataset=train_dataset,
+    #         batch_size=config.sample.train_batch_size,
+    #         k=config.sample.num_image_per_prompt,
+    #         num_replicas=accelerator.num_processes,
+    #         rank=accelerator.process_index,
+    #         seed=42
+    #     )
 
-        train_sampler = DistributedKRepeatSampler( 
-            dataset=train_dataset,
-            batch_size=config.sample.train_batch_size,
-            k=config.sample.num_image_per_prompt,
-            num_replicas=accelerator.num_processes,
-            rank=accelerator.process_index,
-            seed=42
-        )
+    #     train_dataloader = DataLoader(
+    #         train_dataset,
+    #         batch_sampler=train_sampler,
+    #         num_workers=1,
+    #         collate_fn=GenevalPromptDataset.collate_fn,
+    #         # persistent_workers=True
+    #     )
+    #     test_dataloader = DataLoader(
+    #         test_dataset,
+    #         batch_size=config.sample.test_batch_size,
+    #         collate_fn=GenevalPromptDataset.collate_fn,
+    #         shuffle=False,
+    #         num_workers=8,
+    #     )
+    # else:
+    #     raise NotImplementedError("Only general_ocr is supported with dataset")
 
-        train_dataloader = DataLoader(
-            train_dataset,
-            batch_sampler=train_sampler,
-            num_workers=1,
-            collate_fn=GenevalPromptDataset.collate_fn,
-            # persistent_workers=True
-        )
-        test_dataloader = DataLoader(
-            test_dataset,
-            batch_size=config.sample.test_batch_size,
-            collate_fn=GenevalPromptDataset.collate_fn,
-            shuffle=False,
-            num_workers=8,
-        )
-    else:
-        raise NotImplementedError("Only general_ocr is supported with dataset")
-
-    if config.sample.num_image_per_prompt == 1:
-        config.per_prompt_stat_tracking = False
+    # if config.sample.num_image_per_prompt == 1:
+    #     config.per_prompt_stat_tracking = False
     # initialize stat tracker
     if config.per_prompt_stat_tracking:
         stat_tracker = PerPromptStatTracker(config.sample.global_std)
@@ -545,21 +546,26 @@ def main(_):
     # autocast = accelerator.autocast
 
     # for deepspeed zero
-    if accelerator.state.deepspeed_plugin:
-        accelerator.state.deepspeed_plugin.deepspeed_config['train_micro_batch_size_per_gpu'] = config.sample.train_batch_size
+    # if accelerator.state.deepspeed_plugin:
+    #     accelerator.state.deepspeed_plugin.deepspeed_config['train_micro_batch_size_per_gpu'] = config.sample.train_batch_size
     # prepare prompt and reward fn
-    if is_deepspeed_zero3_enabled():
-        # Using deepspeed zero3 will cause the model parameter `weight.shape` to be empty.
-        unset_hf_deepspeed_config()
-        reward_fn = getattr(flow_grpo.rewards, 'multi_score')(accelerator.device, config.reward_fn)
-        eval_reward_fn = getattr(flow_grpo.rewards, 'multi_score')(accelerator.device, config.reward_fn)
-        set_hf_deepspeed_config(accelerator.state.deepspeed_plugin.dschf)
-    else:
-        reward_fn = getattr(flow_grpo.rewards, 'multi_score')(accelerator.device, config.reward_fn)
-        eval_reward_fn = getattr(flow_grpo.rewards, 'multi_score')(accelerator.device, config.reward_fn)
-    
+    # TODO: add reward fn
+    # if is_deepspeed_zero3_enabled():
+    #     # Using deepspeed zero3 will cause the model parameter `weight.shape` to be empty.
+    #     unset_hf_deepspeed_config()
+    #     reward_fn = getattr(flow_grpo.rewards, 'multi_score')(accelerator.device, config.reward_fn)
+    #     eval_reward_fn = getattr(flow_grpo.rewards, 'multi_score')(accelerator.device, config.reward_fn)
+    #     set_hf_deepspeed_config(accelerator.state.deepspeed_plugin.dschf)
+    # else:
+    #     reward_fn = getattr(flow_grpo.rewards, 'multi_score')(accelerator.device, config.reward_fn)
+    #     eval_reward_fn = getattr(flow_grpo.rewards, 'multi_score')(accelerator.device, config.reward_fn)
+    # END TODO: add reward fn
+
+
     # Prepare everything with our `accelerator`.
+    # TODO: prepare everything with our `accelerator`
     transformer, optimizer, train_dataloader, test_dataloader = accelerator.prepare(transformer, optimizer, train_dataloader, test_dataloader)
+    # END TODO: prepare everything with our `accelerator`
     # executor to perform callbacks asynchronously. this is beneficial for the llava callbacks which makes a request to a
     # remote server running llava inference.
     executor = futures.ThreadPoolExecutor(max_workers=8)
